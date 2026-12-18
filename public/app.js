@@ -181,13 +181,14 @@
     const exp = h('textarea', { id: 'f-exp' }, sc ? sc.expected || '' : '');
     const body = h('div', { style: 'display:flex;flex-direction:column;gap:10px' },
       h('div', { class: 'grid2' }, field('Sistema', sysSel), field('Código', code)),
-      h('div', { class: 'grid2' }, field('Módulo ou funcionalidade', mod), field('Prioridade', prio)),
+      h('div', { class: 'grid2' }, field('Módulo ou funcionalidade *', mod), field('Prioridade', prio)),
       field('Cenário', title), field('Passos (opcional)', steps), field('Resultado esperado (opcional)', exp));
     modal(sc ? 'Editar cenário' : 'Novo cenário', body, [
       { label: 'Cancelar' },
       {
         label: 'Salvar', kind: 'primary', stay: true, run: async (close) => {
           if (!title.value.trim()) { title.focus(); toast('Escreva o cenário.', 'err'); return true; }
+          if (!mod.value.trim()) { mod.focus(); toast('Informe o módulo do cenário.', 'err'); return true; }
           const sys = +sysSel.value;
           const obj = {
             sys, code: code.value.trim() || nextCode(sys), module: mod.value.trim(), prio: prio.value, title: title.value.trim(),
@@ -427,14 +428,16 @@
     if (!scList().length) { box.replaceChildren(emptyBox('Nenhum cenário cadastrado', 'Importe do Excel ou adicione cenários na aba Cenários.', [['Importar do Excel', () => importModal(), true], ['Adicionar cenário', () => setTab('sc')]])); return; }
     if (!rows.length) { box.replaceChildren(h('div', { class: 'card muted', style: 'text-align:center' }, 'Nenhum cenário com esses filtros.')); return; }
     const out = [];
-    let lastSys = -1;
+    let lastSys = -1, lastMod = null;
     let wrap = null;
     rows.forEach(x => {
       if (x.sc.sys !== lastSys) {
-        lastSys = x.sc.sys;
+        lastSys = x.sc.sys; lastMod = null;
         out.push(h('div', { class: 'group' }, `${sysName(x.sc.sys)} · ${rows.filter(y => y.sc.sys === lastSys).length} cenários`));
         wrap = h('div', { class: 'rows' }); out.push(wrap);
       }
+      const m = R.modOf(x.sc);
+      if (m !== lastMod) { lastMod = m; wrap.append(h('div', { class: 'modhead' }, `Módulo: ${m}`, h('span', {}, ` · ${rows.filter(y => y.sc.sys === lastSys && R.modOf(y.sc) === m).length}`))); }
       wrap.append(execRow(x, cy));
     });
     // mantém o foco na linha atual (ou na próxima, após marcar) quando a lista é redesenhada
@@ -493,7 +496,7 @@
       h('div', { class: 'code' }, sc.code),
       h('div', {},
         h('button', { type: 'button', class: 'ttl', 'aria-expanded': String(open), onclick: () => { if (S.open.has(sc.id)) S.open.delete(sc.id); else S.open.add(sc.id); fillList(); } }, sc.title),
-        h('div', { class: 'meta' }, sc.module ? h('span', {}, sc.module) : null, h('span', { class: 'prio ' + (sc.prio === 'Alta' ? 'alta' : '') }, sc.prio || 'Média')),
+        h('div', { class: 'meta' }, h('span', { class: 'modtag' }, R.modOf(sc)), h('span', { class: 'prio ' + (sc.prio === 'Alta' ? 'alta' : '') }, sc.prio || 'Média')),
         detail),
       h('div', { class: 'res' }, seg, r && r.at ? h('div', { class: 'stamp' }, `${r.by ? r.by + ' · ' : ''}${R.fmtDT(r.at)}`) : null),
       h('div', { class: 'obs' }, note));
@@ -519,6 +522,7 @@
     const prio = h('select', { id: 'q-prio', 'aria-label': 'Prioridade' }, PRIOS.map(p => opt(p, p))); prio.value = 'Média';
     const add = async () => {
       if (!title.value.trim()) { title.focus(); return; }
+      if (!mod.value.trim()) { mod.focus(); toast('Informe o módulo do cenário.', 'err'); return; }
       const sys = +sysSel.value;
       const obj = { sys, code: nextCode(sys), module: mod.value.trim(), prio: prio.value, title: title.value.trim(), steps: '', expected: '', createdAt: Date.now() };
       title.value = ''; title.focus();
@@ -527,7 +531,7 @@
     title.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
     return h('div', { style: 'display:flex;flex-direction:column;gap:14px' },
       h('div', { class: 'card' }, h('div', { class: 'quick' },
-        field('Sistema', sysSel), field('Módulo', mod), field('Novo cenário', title, 'wide2'), field('Prioridade', prio),
+        field('Sistema', sysSel), field('Módulo *', mod), field('Novo cenário', title, 'wide2'), field('Prioridade', prio),
         h('button', { type: 'button', class: 'btn primary', onclick: add }, 'Adicionar'))),
       h('div', { class: 'bar-row' },
         h('input', { type: 'search', id: 'scq', class: 'grow', placeholder: 'Buscar cenários', value: S.ui.scq, 'aria-label': 'Buscar cenários', oninput: e => { S.ui.scq = e.target.value; persist(); fillScenList(); } }),
@@ -555,12 +559,14 @@
     }
     const demo = list.some(s => s.demo) || [...S.cycles.values()].some(c => c.demo);
     const out = [];
-    let wrap = null, last = -1;
+    let wrap = null, last = -1, lastMod = null;
     list.forEach(sc => {
-      if (sc.sys !== last) { last = sc.sys; out.push(h('div', { class: 'group' }, `${sysName(sc.sys)} · ${list.filter(y => y.sys === last).length} cenários`)); wrap = h('div', { class: 'rows' }); out.push(wrap); }
+      if (sc.sys !== last) { last = sc.sys; lastMod = null; out.push(h('div', { class: 'group' }, `${sysName(sc.sys)} · ${list.filter(y => y.sys === last).length} cenários`)); wrap = h('div', { class: 'rows' }); out.push(wrap); }
+      const m = R.modOf(sc);
+      if (m !== lastMod) { lastMod = m; wrap.append(h('div', { class: 'modhead' }, `Módulo: ${m}`, h('span', {}, ` · ${list.filter(y => y.sys === last && R.modOf(y) === m).length}`))); }
       wrap.append(h('div', { class: 'srow' },
         h('div', { class: 'code' }, sc.code),
-        h('div', {}, h('div', {}, sc.title), h('div', { class: 'muted', style: 'font-size:12px' }, sc.module || '')),
+        h('div', {}, h('div', {}, sc.title), h('div', { class: 'muted', style: 'font-size:12px' }, R.modOf(sc))),
         h('div', { class: 'sys muted' }, sysName(sc.sys)),
         h('div', { class: 'pr' }, h('span', { class: 'prio ' + (sc.prio === 'Alta' ? 'alta' : '') }, sc.prio || 'Média')),
         h('div', { class: 'acts' },

@@ -20,7 +20,11 @@
     return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
   const cmpCode = (a, b) => String(a || '').localeCompare(String(b || ''), 'pt-BR', { numeric: true });
-  const cmpSc = (a, b) => (a.sys - b.sys) || cmpCode(a.code, b.code);
+  const NO_MOD = 'Sem módulo';
+  const modOf = sc => String((sc && sc.module) || '').trim() || NO_MOD;
+  // sem módulo vai para o fim do sistema
+  const cmpMod = (a, b) => (a === NO_MOD) - (b === NO_MOD) || a.localeCompare(b, 'pt-BR', { sensitivity: 'base' });
+  const cmpSc = (a, b) => (a.sys - b.sys) || cmpMod(modOf(a), modOf(b)) || cmpCode(a.code, b.code);
 
   function resultOf(ctx, cycleId, sys, scId) {
     const d = ctx.results.get(`${cycleId}_s${sys}`);
@@ -65,6 +69,12 @@
   function sysBreakdown(ctx, rows) {
     return ctx.systems.map((s, i) => ({ s, i, t: tally(rows.filter(x => x.sc.sys === i)) })).filter(x => x.t.total);
   }
+  function modBreakdown(ctx, rows) {
+    const g = new Map();
+    rows.forEach(x => { const k = x.sc.sys + '|' + modOf(x.sc); if (!g.has(k)) g.set(k, { i: x.sc.sys, mod: modOf(x.sc), rows: [] }); g.get(k).rows.push(x); });
+    return [...g.values()].sort((a, b) => (a.i - b.i) || cmpMod(a.mod, b.mod))
+      .map(x => ({ i: x.i, s: ctx.systems[x.i] || { name: `Sistema ${x.i + 1}` }, mod: x.mod, t: tally(x.rows) }));
+  }
   function headline(t, v) {
     const app = t.total - t.na;
     const parts = [`${t.pass} de ${app} cenários aplicáveis passaram (${pct(t.rate)}).`];
@@ -102,6 +112,8 @@
 .rep .mini{display:inline-block;width:70px;height:8px;background:#e6e9ee;border-radius:4px;overflow:hidden;vertical-align:middle;margin-right:6px}
 .rep .mini i{display:block;height:100%;background:#157544}
 .rep .none{color:#57647a;font-style:italic}
+.rep tr.sysfirst td{border-top:1px solid #b9c2cf}
+.rep tr.modrow td{background:#f2f4f7;font-weight:600;font-size:12px;padding:5px 8px}
 .rep .notes{white-space:pre-wrap;background:#f2f4f7;border-radius:8px;padding:10px 12px}
 .rep .foot{margin-top:24px;font-size:11.5px;color:#57647a;border-top:1px solid #d7dde6;padding-top:8px}
 .rep .noprint button{font:inherit;padding:6px 14px;border-radius:7px;border:1px solid #17202c;background:#17202c;color:#fff;cursor:pointer}
@@ -149,11 +161,24 @@
       h += '</tbody></table>';
     } else h += '<p class="none">Nenhum cenário cadastrado.</p>';
 
+    const byMod = modBreakdown(ctx, rows);
+    if (byMod.length) {
+      h += `<h2>Resultado por módulo (${byMod.length})</h2>`;
+      h += '<table><thead><tr><th>Sistema</th><th>Módulo</th><th class="n">Total</th><th class="n">Passou</th><th class="n">Falhou</th><th class="n">Bloq.</th><th class="n">N/A</th><th class="n">Pend.</th><th>Aprovação</th></tr></thead><tbody>';
+      let lastSys = -1;
+      byMod.forEach(x => {
+        const first = x.i !== lastSys; lastSys = x.i;
+        h += `<tr${first ? ' class="sysfirst"' : ''}><td>${first ? '<b>' + esc(x.s.name) + '</b>' : ''}</td><td${x.mod === NO_MOD ? ' class="none"' : ''}>${esc(x.mod)}</td><td class="n">${x.t.total}</td><td class="n">${x.t.pass}</td><td class="n${x.t.fail ? ' st fail' : ''}">${x.t.fail}</td><td class="n${x.t.blocked ? ' st blocked' : ''}">${x.t.blocked}</td><td class="n">${x.t.na}</td><td class="n">${x.t.pending}</td>
+<td><span class="mini"><i style="width:${Math.round((x.t.rate || 0) * 100)}%"></i></span>${pct(x.t.rate)}</td></tr>`;
+      });
+      h += '</tbody></table>';
+    }
+
     h += `<h2>Falhas e bloqueios (${issues.length})</h2>`;
     if (issues.length) {
-      h += '<table><thead><tr><th>Código</th><th>Sistema / módulo</th><th>Cenário</th><th>Prio.</th><th>Situação</th><th>Observação / bug</th><th>Resp.</th></tr></thead><tbody>';
-      issues.sort((a, b) => (a.st === b.st ? 0 : a.st === 'fail' ? -1 : 1)).forEach(x => {
-        h += `<tr><td class="code">${esc(x.sc.code)}</td><td>${esc(sysName(x.sc.sys))}${x.sc.module ? '<br><span class="sub">' + esc(x.sc.module) + '</span>' : ''}</td>
+      h += '<table><thead><tr><th>Código</th><th>Sistema</th><th>Módulo</th><th>Cenário</th><th>Prio.</th><th>Situação</th><th>Observação / bug</th><th>Resp.</th></tr></thead><tbody>';
+      issues.sort((a, b) => (a.st === b.st ? cmpSc(a.sc, b.sc) : a.st === 'fail' ? -1 : 1)).forEach(x => {
+        h += `<tr><td class="code">${esc(x.sc.code)}</td><td>${esc(sysName(x.sc.sys))}</td><td>${esc(modOf(x.sc))}</td>
 <td>${esc(x.sc.title)}</td><td>${esc(x.sc.prio || '')}</td><td class="st ${x.st}">${SL[x.st]}</td><td>${esc((x.r && x.r.note) || '')}</td><td>${esc((x.r && x.r.by) || '')}</td></tr>`;
       });
       h += '</tbody></table>';
@@ -178,9 +203,12 @@
         const rs = rows.filter(x => x.sc.sys === i);
         if (!rs.length) return;
         h += `<p><b>${esc(s.name)}</b> <span class="sub">(${rs.length} cenários)</span></p>
-<table><thead><tr><th>Código</th><th>Módulo</th><th>Cenário</th><th>Prio.</th><th>Resultado</th><th>Observação</th></tr></thead><tbody>`;
+<table><thead><tr><th>Código</th><th>Cenário</th><th>Prio.</th><th>Resultado</th><th>Observação</th></tr></thead><tbody>`;
+        let lastMod = null;
         rs.forEach(x => {
-          h += `<tr><td class="code">${esc(x.sc.code)}</td><td>${esc(x.sc.module || '')}</td><td>${esc(x.sc.title)}</td><td>${esc(x.sc.prio || '')}</td><td class="st ${x.st}">${SL[x.st]}</td><td>${esc((x.r && x.r.note) || '')}</td></tr>`;
+          const m = modOf(x.sc);
+          if (m !== lastMod) { lastMod = m; h += `<tr class="modrow"><td colspan="5">Módulo: ${esc(m)} <span class="sub">(${rs.filter(y => modOf(y.sc) === m).length})</span></td></tr>`; }
+          h += `<tr><td class="code">${esc(x.sc.code)}</td><td>${esc(x.sc.title)}</td><td>${esc(x.sc.prio || '')}</td><td class="st ${x.st}">${SL[x.st]}</td><td>${esc((x.r && x.r.note) || '')}</td></tr>`;
         });
         h += '</tbody></table>';
       });
@@ -208,11 +236,14 @@
     L.push('');
     L.push('Por sistema:');
     sysBreakdown(ctx, rows).forEach(x => L.push(`- ${x.s.name}: ${x.t.pass}/${x.t.total - x.t.na} passaram (${pct(x.t.rate)}), ${x.t.fail} falhas, ${x.t.blocked} bloqueios, ${x.t.pending} pendentes`));
+    L.push('');
+    L.push('Por módulo:');
+    modBreakdown(ctx, rows).forEach(x => L.push(`- ${x.s.name} / ${x.mod}: ${x.t.pass}/${x.t.total - x.t.na} passaram (${pct(x.t.rate)}), ${x.t.fail} falhas, ${x.t.blocked} bloqueios, ${x.t.pending} pendentes`));
     const issues = rows.filter(x => x.st === 'fail' || x.st === 'blocked');
     L.push('');
     if (issues.length) {
       L.push(`Falhas e bloqueios (${issues.length}):`);
-      issues.forEach(x => L.push(`- [${x.sc.code}] ${sysName(x.sc.sys)}${x.sc.module ? ' / ' + x.sc.module : ''}: ${x.sc.title} (${SL[x.st]})${x.r && x.r.note ? ' - ' + x.r.note : ''}`));
+      issues.forEach(x => L.push(`- [${x.sc.code}] ${sysName(x.sc.sys)} / ${modOf(x.sc)}: ${x.sc.title} (${SL[x.st]})${x.r && x.r.note ? ' - ' + x.r.note : ''}`));
     } else L.push('Nenhuma falha ou bloqueio registrado.');
     return L.join('\n');
   }
@@ -233,13 +264,15 @@
     ];
     sysBreakdown(ctx, rows).forEach(x => resumo.push([x.s.name, x.t.total, x.t.pass, x.t.fail, x.t.blocked, x.t.na, x.t.pending, pct(x.t.rate)]));
     resumo.push(['Total geral', t.total, t.pass, t.fail, t.blocked, t.na, t.pending, pct(t.rate)]);
+    resumo.push([], ['Sistema', 'Módulo', 'Total', 'Passou', 'Falhou', 'Bloqueado', 'N/A', 'Pendente', 'Aprovação']);
+    modBreakdown(ctx, rows).forEach(x => resumo.push([x.s.name, x.mod, x.t.total, x.t.pass, x.t.fail, x.t.blocked, x.t.na, x.t.pending, pct(x.t.rate)]));
     if (cy.notes) { resumo.push([], ['Observações do ciclo', cy.notes]); }
     const ws1 = X.utils.aoa_to_sheet(resumo);
-    ws1['!cols'] = [{ wch: 26 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 11 }, { wch: 8 }, { wch: 10 }, { wch: 11 }];
+    ws1['!cols'] = [{ wch: 26 }, { wch: 22 }, { wch: 10 }, { wch: 10 }, { wch: 11 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 11 }];
     X.utils.book_append_sheet(wb, ws1, 'Resumo');
 
     const head = ['Sistema', 'Código', 'Módulo', 'Cenário', 'Prioridade', 'Resultado', 'Observação / bug', 'Responsável', 'Atualizado em', 'Passos', 'Resultado esperado'];
-    const line = x => [sysName(x.sc.sys), x.sc.code, x.sc.module || '', x.sc.title, x.sc.prio || '', SL[x.st], (x.r && x.r.note) || '', (x.r && x.r.by) || '', x.r ? fmtDT(x.r.at) : '', x.sc.steps || '', x.sc.expected || ''];
+    const line = x => [sysName(x.sc.sys), x.sc.code, modOf(x.sc), x.sc.title, x.sc.prio || '', SL[x.st], (x.r && x.r.note) || '', (x.r && x.r.by) || '', x.r ? fmtDT(x.r.at) : '', x.sc.steps || '', x.sc.expected || ''];
     const widths = [{ wch: 14 }, { wch: 10 }, { wch: 18 }, { wch: 50 }, { wch: 11 }, { wch: 12 }, { wch: 44 }, { wch: 16 }, { wch: 16 }, { wch: 40 }, { wch: 40 }];
     const ws2 = X.utils.aoa_to_sheet([head, ...rows.map(line)]);
     ws2['!cols'] = widths;
@@ -250,6 +283,6 @@
     return wb;
   }
 
-  root.Rep = { SL, KEYS, esc, pct, fmtDate, fmtDT, cmpSc, cmpCode, resultOf, inCycle, cycleRows, tally, verdict, sysBreakdown, reportBody, reportDocument, textSummary, xlsxBook, REPORT_CSS, barStack };
+  root.Rep = { SL, KEYS, NO_MOD, modOf, cmpMod, modBreakdown, esc, pct, fmtDate, fmtDT, cmpSc, cmpCode, resultOf, inCycle, cycleRows, tally, verdict, sysBreakdown, reportBody, reportDocument, textSummary, xlsxBook, REPORT_CSS, barStack };
   if (typeof module !== 'undefined') module.exports = root.Rep;
 })(typeof window !== 'undefined' ? window : globalThis);
