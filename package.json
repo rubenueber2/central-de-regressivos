@@ -1,0 +1,12 @@
+{
+  "name": "central-de-regressivos",
+  "version": "1.0.0",
+  "description": "Cadastro de cenários, execução de testes regressivos e relatório executivo para o time de QA",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-force-exit test/e2e.test.js"
+  }
+}

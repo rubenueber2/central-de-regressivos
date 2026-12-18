@@ -1,0 +1,17 @@
+services:
+  regressivos:
+    build: .
+    ports:
+      - "3000:3000"
+    volumes:
+      - regressivos-data:/data
+    environment:
+      # Descomente para exigir usuário e senha:
+      # BASIC_AUTH_USER: qa
+      # BASIC_AUTH_PASS: troque-esta-senha
+      # Descomente se houver proxy de SSO na frente (lê o nome do usuário dos cabeçalhos):
+      # TRUST_PROXY_USER: "1"
+      TZ: America/Bahia
+    restart: unless-stopped
+volumes:
+  regressivos-data:
