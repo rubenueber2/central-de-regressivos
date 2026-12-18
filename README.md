@@ -57,6 +57,8 @@ Para ver o app com dados de exemplo, use "Carregar exemplo" na tela inicial (e "
 
 ### Colunas reconhecidas na importação
 
+Também é possível importar o relatório do Playwright em PDF (relatório HTML impresso): os testes são vinculados aos cenários pelo nome e o resultado vem do filtro usado na impressão (Passed, Failed...).
+
 A primeira linha precisa ter os cabeçalhos. Só "Cenário" é obrigatória (aceita também Título, Caso de teste, Descrição). As demais são opcionais: **Sistema**, **Código** (ou ID), **Módulo** (agrupa os cenários e aparece no relatório), **Passos**, **Resultado esperado**, **Prioridade**, **Resultado** (ou Status), **Observação** (ou Bug) e **Responsável**.
 
 - Se o arquivo .xlsx tiver uma aba por sistema, o nome da aba é usado para escolher o sistema. Dá para corrigir na tela antes de importar.

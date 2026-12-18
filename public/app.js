@@ -235,7 +235,7 @@
   function systemsModal() {
     const rows = S.systems.map((s, i) => ({ n: h('input', { type: 'text', id: 'sy-n' + i, value: s.name, maxlength: '40' }), p: h('input', { type: 'text', id: 'sy-p' + i, value: s.prefix, maxlength: '6' }) }));
     const body = h('div', { style: 'display:flex;flex-direction:column;gap:10px' },
-      h('p', { class: 'muted', style: 'margin:0' }, 'O prefixo vira o início do código dos cenários novos (ex.: S1-001).'),
+      h('p', { class: 'muted', style: 'margin:0' }, 'Digite o nome de cada sistema. O prefixo vira o início do código dos cenários novos (ex.: S1-001).'),
       rows.map((r, i) => h('div', { class: 'grid2', style: 'grid-template-columns:1fr 110px' }, field(`Nome do sistema ${i + 1}`, r.n), field('Prefixo', r.p))));
     modal('Sistemas', body, [{ label: 'Cancelar' }, {
       label: 'Salvar', kind: 'primary', stay: true, run: async (close) => {
@@ -256,6 +256,7 @@
         h('div', { class: 'tabs', role: 'tablist', id: 'tabs' }, [['exec', 'Execução'], ['sc', 'Cenários'], ['rep', 'Relatório']].map(([k, l]) =>
           h('button', { type: 'button', role: 'tab', 'data-tab': k, onclick: () => setTab(k) }, l))),
         h('div', { class: 'spacer' }),
+        h('button', { type: 'button', class: 'btn sm', id: 'btn-systems', title: 'Digitar o nome dos sistemas', onclick: systemsModal }, 'Nomear sistemas'),
         h('span', { class: 'live', id: 'live' }),
         h('label', { class: 'who' }, 'Seu nome', h('input', {
           type: 'text', id: 'tester', value: S.ui.tester, maxlength: '40', placeholder: 'Quem executa',
@@ -303,7 +304,7 @@
       h('div', { class: 'bar-row', id: 'toolbar' },
         h('input', { type: 'search', id: 'q', class: 'grow', placeholder: 'Buscar por código, módulo ou cenário', value: S.ui.q, 'aria-label': 'Buscar', oninput: e => { S.ui.q = e.target.value; persist(); fillList(); } }),
         h('select', { id: 'modsel', style: 'width:auto;max-width:200px', 'aria-label': 'Módulo', onchange: e => { S.ui.mod = e.target.value; persist(); fillList(); } }),
-        h('button', { type: 'button', class: 'btn', id: 'bulk', onclick: bulkPass }, 'Marcar pendentes como Passou')),
+        h('button', { type: 'button', class: 'btn', id: 'bulk', onclick: bulkMark }, 'Marcar em lote…')),
       h('div', { class: 'muted', style: 'font-size:12px' }, 'Atalhos: clique numa linha (ou use Tab) e tecle P Passou · F Falhou · B Bloqueado · N N/A · ↑ ↓ para navegar · / para buscar.'),
       h('div', {
         id: 'list',
@@ -386,6 +387,7 @@
       type: 'button', class: 'syscard', 'aria-pressed': String(String(S.ui.sys) === String(c.i)),
       onclick: () => { S.ui.sys = String(S.ui.sys) === String(c.i) ? 'all' : c.i; persist(); fillSummary(); fillList(); }
     }, h('span', { class: 'nm' }, c.name), h('span', { class: 'big' }, R.pct(c.t.rate)),
+      h('span', { class: 'tot' }, h('b', {}, c.t.total), ` ${c.t.total === 1 ? 'cenário' : 'cenários'} no total`),
       stackBar(c.t), h('span', { class: 'sub' }, `${c.t.pass} de ${c.t.total - c.t.na} passaram · ${c.t.fail} falhas · ${c.t.pending} pend.`))));
     box.replaceChildren(
       h('div', { class: 'bar-row' }, h('b', {}, `Progresso ${R.pct(t.progress)}`), h('span', { class: 'muted' }, `Parecer parcial: ${v.label}`)),
@@ -424,7 +426,7 @@
     }
     const rows = filteredRows();
     const bulk = $('#bulk');
-    if (bulk) { const n = rows.filter(x => x.st === 'pending').length; bulk.disabled = !n; bulk.textContent = n ? `Marcar ${n} pendentes como Passou` : 'Marcar pendentes como Passou'; }
+    if (bulk) { bulk.disabled = !rows.length; bulk.textContent = rows.length ? `Marcar ${rows.length} em lote…` : 'Marcar em lote…'; }
     if (!scList().length) { box.replaceChildren(emptyBox('Nenhum cenário cadastrado', 'Importe do Excel ou adicione cenários na aba Cenários.', [['Importar do Excel', () => importModal(), true], ['Adicionar cenário', () => setTab('sc')]])); return; }
     if (!rows.length) { box.replaceChildren(h('div', { class: 'card muted', style: 'text-align:center' }, 'Nenhum cenário com esses filtros.')); return; }
     const out = [];
@@ -502,15 +504,45 @@
       h('div', { class: 'obs' }, note));
   }
 
-  async function bulkPass() {
+  // marca vários cenários de uma vez (os que aparecem com os filtros atuais): Passou, Falhou, Bloqueado ou N/A
+  function bulkMark() {
     const cy = curCycle(); if (!cy) return;
-    const rows = filteredRows().filter(x => x.st === 'pending');
-    if (!rows.length) return;
-    if (!(await confirmBox('Marcar como Passou', `Marcar ${rows.length} cenários pendentes (os que aparecem com os filtros atuais) como Passou? Você pode desfazer um a um.`, 'Marcar como Passou'))) return;
-    const by = {};
-    rows.forEach(x => { (by[x.sc.sys] = by[x.sc.sys] || {})[x.sc.id] = { status: 'pass', ...stamp() }; });
-    for (const [sys, items] of Object.entries(by)) await writeResults(cy.id, +sys, items);
-    toast(`${rows.length} cenários marcados como Passou.`);
+    const rows = filteredRows();
+    if (!rows.length) { toast('Nenhum cenário nos filtros atuais.'); return; }
+    const nPen = rows.filter(x => x.st === 'pending').length;
+    const opts = [['pass', 'Passou'], ['fail', 'Falhou'], ['blocked', 'Bloqueado'], ['na', 'N/A'], ['pending', 'Desmarcar (voltar a Pendente)']];
+    let status = 'pass';
+    const radios = opts.map(([k, l]) => h('label', { class: 'bar-row s-' + k, style: 'gap:6px' },
+      h('input', { type: 'radio', name: 'bulk-st', value: k, checked: k === 'pass', onchange: () => { status = k; refresh(); } }), l));
+    const clearing = () => status === 'pending';
+    const onlyPen = h('input', { type: 'checkbox', id: 'bulk-pen', checked: true, onchange: () => refresh() });
+    const note = h('input', { type: 'text', id: 'bulk-note', maxlength: '500', placeholder: 'Opcional. Ex.: link do bug ou motivo do bloqueio' });
+    const info = h('p', { class: 'muted', style: 'margin:0' });
+    const targets = () => rows.filter(x => clearing() ? x.st !== 'pending' : (!onlyPen.checked || x.st === 'pending'));
+    function refresh() {
+      const n = targets().length, label = (opts.find(o => o[0] === status) || [])[1];
+      onlyPen.disabled = clearing(); note.disabled = clearing();
+      info.textContent = clearing() ? (n ? `${n} cenários com resultado voltarão a Pendente. As observações são mantidas.` : 'Nenhum cenário com resultado para desmarcar.')
+        : n ? `${n} cenários serão marcados como ${label}. Você pode desfazer um a um.` : 'Nenhum cenário para marcar com essa opção.';
+      const go = $('#bulk-go'); if (go) { go.disabled = !n; go.textContent = n ? (clearing() ? `Desmarcar ${n}` : `Marcar ${n} como ${label}`) : (clearing() ? 'Desmarcar' : 'Marcar'); }
+    }
+    modal('Marcar em lote', h('div', { style: 'display:flex;flex-direction:column;gap:10px' },
+      h('p', { class: 'muted', style: 'margin:0' }, `Vale para os ${rows.length} cenários que aparecem com os filtros atuais (${nPen} pendentes).`),
+      h('div', { class: 'bar-row', style: 'gap:14px;flex-wrap:wrap' }, radios),
+      h('label', { class: 'bar-row', style: 'gap:8px' }, onlyPen, 'Só os pendentes (mantém os que já têm resultado)'),
+      field('Observação para todos (opcional)', note), info),
+    [{ label: 'Cancelar' }, {
+      id: 'bulk-go', label: 'Marcar', kind: 'primary', stay: true, run: async (close, btn) => {
+        const list = targets(); if (!list.length) return true;
+        btn.disabled = true;
+        const nt = clearing() ? '' : note.value.trim(), by = {};
+        list.forEach(x => { (by[x.sc.sys] = by[x.sc.sys] || {})[x.sc.id] = { status, ...(nt ? { note: nt } : {}), ...stamp() }; });
+        close();
+        for (const [sys, items] of Object.entries(by)) await writeResults(cy.id, +sys, items);
+        toast(clearing() ? `${list.length} cenários voltaram a Pendente.` : `${list.length} cenários marcados como ${(opts.find(o => o[0] === status) || [])[1]}.`);
+      }
+    }]);
+    refresh();
   }
 
   /* ---------- cenários ---------- */
@@ -538,6 +570,7 @@
         h('select', { id: 'scsys', style: 'width:auto', 'aria-label': 'Filtrar sistema', onchange: e => { S.ui.scsys = e.target.value === 'all' ? 'all' : +e.target.value; persist(); fillScenList(); } }),
         h('button', { type: 'button', class: 'btn', onclick: systemsModal }, 'Sistemas'),
         h('button', { type: 'button', class: 'btn', onclick: () => importModal() }, 'Importar do Excel'),
+        h('button', { type: 'button', class: 'btn danger', id: 'sc-delall', onclick: deleteAllScenarios }, 'Excluir todos…'),
         h('button', { type: 'button', class: 'btn primary', onclick: () => scenarioModal(null) }, 'Novo com detalhes')),
       h('div', { id: 'sclist' }));
   }
@@ -548,10 +581,38 @@
     if (q && q.options.length === 3) S.systems.forEach((s, i) => { q.options[i].textContent = s.name; });
     fillScenList();
   }
+  const shownScenarios = () => {
+    const q = norm(S.ui.scq);
+    return scList().filter(s => (S.ui.scsys === 'all' || s.sys === +S.ui.scsys) && (!q || norm(`${s.code} ${s.module} ${s.title}`).includes(q))).sort(R.cmpSc);
+  };
+  // exclui os cenários que aparecem com o filtro atual (sem filtro = todos); exige digitar EXCLUIR
+  function deleteAllScenarios() {
+    if (!need()) return;
+    const list = shownScenarios();
+    if (!list.length) { toast('Não há cenários para excluir.'); return; }
+    const filtered = list.length !== scList().length;
+    const word = h('input', { type: 'text', id: 'del-word', placeholder: 'EXCLUIR', autocomplete: 'off' });
+    const go = () => word.value.trim().toUpperCase() === 'EXCLUIR';
+    modal('Excluir cenários', h('div', { style: 'display:flex;flex-direction:column;gap:10px' },
+      h('p', { style: 'margin:0' }, filtered ? `Excluir os ${list.length} cenários que aparecem com o filtro atual (de ${scList().length} cadastrados)?` : `Excluir TODOS os ${list.length} cenários cadastrados?`),
+      h('p', { class: 'muted', style: 'margin:0' }, 'Os resultados já registrados nos ciclos deixam de aparecer no app e nos relatórios. Os ciclos continuam. Não dá para desfazer.'),
+      field('Para confirmar, digite EXCLUIR', word)),
+    [{ label: 'Cancelar' }, {
+      id: 'del-go', label: `Excluir ${list.length}`, kind: 'danger', stay: true, run: async (close, btn) => {
+        if (!go()) { word.focus(); toast('Digite EXCLUIR para confirmar.', 'err'); return true; }
+        btn.disabled = true;
+        let i = 0, done = 0;
+        const worker = async () => { while (i < list.length) { const sc = list[i++]; await deleteScenario(sc.id); done++; btn.textContent = `Excluindo ${done}/${list.length}…`; } };
+        await Promise.all([worker(), worker(), worker(), worker()]);
+        close();
+        toast(`${list.length} cenários excluídos.`);
+        renderAll();
+      }
+    }]);
+  }
   function fillScenList() {
     const box = $('#sclist'); if (!box) return;
-    const q = norm(S.ui.scq);
-    const list = scList().filter(s => (S.ui.scsys === 'all' || s.sys === +S.ui.scsys) && (!q || norm(`${s.code} ${s.module} ${s.title}`).includes(q))).sort(R.cmpSc);
+    const list = shownScenarios();
     if (!list.length) {
       box.replaceChildren(scList().length ? h('div', { class: 'card muted', style: 'text-align:center' }, 'Nenhum cenário encontrado.')
         : emptyBox('Nenhum cenário ainda', 'Use o campo acima para adicionar o primeiro, ou importe a planilha que você já tem.', [['Importar do Excel', () => importModal(), true], ['Carregar exemplo', loadDemo]]));
@@ -667,6 +728,10 @@
     if (first.includes('\t')) return '\t';
     return (first.match(/;/g) || []).length >= (first.match(/,/g) || []).length ? ';' : ',';
   }
+  async function readText(f) {
+    const buf = await f.arrayBuffer();
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { return new TextDecoder('windows-1252').decode(buf); }
+  }
   function headerKey(c) {
     const n = norm(c).replace(/[^a-z0-9/# ]/g, '').trim();
     if (!n) return null;
@@ -706,40 +771,104 @@
   function makeBlock(name, grid) {
     const b = { name, rows: [], cols: {}, error: '', hasSys: false, hasStatus: false };
     let hi = -1;
-    for (let i = 0; i < Math.min(grid.length, 8); i++) {
+    for (let i = 0; i < Math.min(grid.length, 40); i++) {
       const keys = grid[i].map(headerKey);
-      if (keys.includes('title')) { hi = i; keys.forEach((k, j) => { if (k && !(k in b.cols)) b.cols[k] = j; }); break; }
+      const filled = grid[i].filter(c => String(c == null ? '' : c).trim()).length;
+      // cabeçalho de verdade: "Cenário" mais outra coluna reconhecida (ou planilha de uma coluna só)
+      if (keys.includes('title') && (keys.filter(Boolean).length >= 2 || filled === 1)) { hi = i; keys.forEach((k, j) => { if (k && !(k in b.cols)) b.cols[k] = j; }); break; }
     }
     if (hi < 0) { b.error = 'Não encontrei a coluna "Cenário" (ou Título, Caso de teste) na linha de cabeçalho.'; return b; }
     const get = (r, k) => (k in b.cols ? String(r[b.cols[k]] == null ? '' : r[b.cols[k]]).trim() : '');
+    // coluna de ID sem título (primeira coluna, com números): vira o código
+    if (!('code' in b.cols) && !String(grid[hi][0] == null ? '' : grid[hi][0]).trim()) {
+      const vals = grid.slice(hi + 1).map(r => String(r[0] == null ? '' : r[0]).trim()).filter(Boolean);
+      if (vals.length && vals.filter(v => /^[A-Za-z]{0,6}[-_ ]?\d{1,8}$/.test(v)).length / vals.length >= 0.8) b.cols.code = 0;
+    }
+    let lastMod = '';
     for (let i = hi + 1; i < grid.length; i++) {
       const r = grid[i]; const title = get(r, 'title'); if (!title) continue;
-      b.rows.push({ title, code: get(r, 'code'), module: get(r, 'module'), steps: get(r, 'steps'), expected: get(r, 'expected'), prio: get(r, 'prio') ? parsePrio(get(r, 'prio')) : '', sysRaw: get(r, 'system'), statusRaw: get(r, 'status'), status: parseStatus(get(r, 'status')), note: get(r, 'note'), by: get(r, 'by') });
+      // células mescladas: a linha sem módulo herda o da linha de cima
+      const mod = get(r, 'module') || lastMod; lastMod = mod;
+      b.rows.push({ title, code: get(r, 'code'), module: mod, steps: get(r, 'steps'), expected: get(r, 'expected'), prio: get(r, 'prio') ? parsePrio(get(r, 'prio')) : '', sysRaw: get(r, 'system'), statusRaw: get(r, 'status'), status: parseStatus(get(r, 'status')), note: get(r, 'note'), by: get(r, 'by') });
     }
-    b.hasSys = 'system' in b.cols; b.hasStatus = 'status' in b.cols;
+    // "Sistema" só vale se os valores forem os sistemas do app (em planilhas de QA costuma ser o sistema integrado: Email, TopDesk…)
+    b.hasSys = 'system' in b.cols && b.rows.some(x => matchSystem(x.sysRaw) >= 0); b.hasStatus = 'status' in b.cols;
     b.sysSel = b.hasSys ? 'col' : (() => { const m = matchSystem(name); return m >= 0 ? m : (S.ui.scsys !== 'all' ? +S.ui.scsys : 0); })();
+    return b;
+  }
+
+  const PW_STATUS = { passed: ['pass', ''], failed: ['fail', 'Falhou na execução automatizada (Playwright)'], flaky: ['pass', 'Flaky no Playwright (passou após retentativa)'], skipped: ['na', 'Ignorado (skipped) no Playwright'] };
+  function applyPdfStatus(b, st, filterKey) {
+    const [status, note] = filterKey && PW_STATUS[filterKey] ? PW_STATUS[filterKey] : [st, st === 'fail' ? 'Falhou na execução automatizada (Playwright)' : ''];
+    b.resultSel = filterKey ? status : st; b.hasStatus = !!status;
+    b.rows.forEach(r => { r.status = status || 'pending'; r.note = status ? note : ''; });
+  }
+  function makePdfBlock(name, text) {
+    const b = { name, rows: [], cols: {}, error: '', hasSys: false, hasStatus: false, pdf: true, createNew: true, newSys: S.ui.scsys !== 'all' ? +S.ui.scsys : 0, sysSel: 'col' };
+    const rep = window.PdfImp.parseReport(text);
+    if (!rep.tests.length) { b.error = text.trim().length < 20 ? 'Este PDF não tem texto (é uma imagem). Gere o PDF a partir do relatório HTML do Playwright: Imprimir, Salvar como PDF.' : 'Não encontrei testes do Playwright neste PDF (esperava nomes como 001_NOME_DO_TESTE).'; return b; }
+    const scs = scList();
+    b.summary = rep.summary; b.filter = rep.filter; b.nApprox = 0;
+    rep.tests.forEach(t => {
+      const l = window.PdfImp.link(t, scs);
+      if (l && l.approx) b.nApprox++;
+      b.rows.push(l
+        ? { title: l.sc.title, code: l.sc.code, module: '', steps: '', expected: '', prio: '', sysIdx: l.sc.sys, statusRaw: '', status: 'pending', note: '', by: 'Playwright', linked: true }
+        : { title: t.title, code: '', module: t.module, steps: '', expected: '', prio: '', statusRaw: '', status: 'pending', note: '', by: 'Playwright', linked: false });
+    });
+    const auto = rep.filter || (rep.summary && !rep.summary.failed && !rep.summary.skipped && !rep.summary.flaky ? 'passed' : '');
+    if (auto) applyPdfStatus(b, '', auto);
     return b;
   }
 
   function importModal() {
     let blocks = [];
     const ta = h('textarea', { id: 'imp-paste', rows: '6', placeholder: 'Cole aqui as células copiadas do Excel, com a linha de cabeçalho (Cenário, Código, Módulo, Resultado…)' });
-    const file = h('input', { type: 'file', id: 'imp-file', accept: '.xlsx,.xls,.csv,.txt' });
+    const file = h('input', { type: 'file', id: 'imp-file', accept: '.xlsx,.xls,.csv,.txt,.pdf' });
     const cySel = h('select', { id: 'imp-cy', 'aria-label': 'Ciclo dos resultados' });
     const out = h('div', { class: 'imp-out' });
-    const info = h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'Aceita planilha .xlsx ou .csv (uma aba por sistema funciona) e colagem direta do Excel. Reconheço as colunas Sistema, Código, Módulo, Cenário, Passos, Resultado esperado, Prioridade, Resultado, Observação e Responsável.');
+    let ignored = [];
+    const info = h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'Aceita planilha .xlsx ou .csv (uma aba por sistema funciona), colagem direta do Excel e relatório do Playwright em PDF (imprima o relatório HTML filtrando por Passed ou Failed). Reconheço as colunas Sistema, Código, Módulo, Cenário, Passos, Resultado esperado, Prioridade, Resultado, Observação e Responsável.');
 
     const plan = () => {
       const exist = new Map();
       for (const sc of S.scenarios.values()) { if (sc.code) exist.set(`${sc.sys}|c|${norm(sc.code)}`, sc.id); exist.set(`${sc.sys}|t|${norm(sc.title)}`, sc.id); }
-      const items = []; let skipped = 0;
+      const items = []; let skipped = 0, dups = 0;
+      const seen = new Map();
       blocks.forEach(b => { if (b.error) return; b.rows.forEach(r => {
-        const sys = b.sysSel === 'col' ? matchSystem(r.sysRaw) : +b.sysSel;
+        if (b.pdf && !r.linked && !b.createNew) return;
+        const sys = b.pdf ? (r.linked ? r.sysIdx : b.newSys) : b.sysSel === 'col' ? matchSystem(r.sysRaw) : +b.sysSel;
         if (sys < 0) { skipped++; return; }
-        const eid = (r.code && exist.get(`${sys}|c|${norm(r.code)}`)) || exist.get(`${sys}|t|${norm(r.title)}`) || null;
-        items.push({ sys, r, existingId: eid, b });
+        const kc = r.code ? `${sys}|c|${norm(r.code)}` : null, kt = `${sys}|t|${norm(r.title)}`;
+        // com código, só o código identifica o cenário (títulos iguais com IDs diferentes são cenários distintos)
+        const prev = kc ? seen.get(kc) : seen.get(kt);
+        if (prev) { // mesmo cenário em outra aba: completa só os campos que estavam vazios
+          for (const k of ['code', 'module', 'steps', 'expected', 'prio', 'note', 'by']) if (!prev.r[k] && r[k]) prev.r[k] = r[k];
+          if (prev.r.status === 'pending' && r.status !== 'pending') prev.r.status = r.status;
+          dups++; return;
+        }
+        const eid = r.code ? (exist.get(`${sys}|c|${norm(r.code)}`) || null) : (exist.get(kt) || null);
+        const it = { sys, r, existingId: eid, b };
+        items.push(it); if (kc) seen.set(kc, it); else seen.set(kt, it);
       }); });
-      return { items, skipped };
+      return { items, skipped, dups };
+    };
+    const pdfBlockView = b => {
+      const nl = b.rows.filter(r => r.linked).length, nn = b.rows.length - nl;
+      const sm = b.summary;
+      const resSel = h('select', { id: 'imp-pdf-res', 'aria-label': 'Resultado dos testes do PDF', onchange: e => { applyPdfStatus(b, e.target.value, ''); renderOut(); } },
+        opt('', 'Escolha o resultado…'), opt('pass', 'Passou'), opt('fail', 'Falhou'), opt('blocked', 'Bloqueado'), opt('na', 'N/A'));
+      resSel.value = b.filter ? '' : (b.resultSel || '');
+      const newSys = h('select', { 'aria-label': 'Sistema dos cenários novos', onchange: e => { b.newSys = +e.target.value; renderOut(); } }, S.systems.map((s, i) => opt(i, s.name)));
+      newSys.value = String(b.newSys);
+      const cb = h('input', { type: 'checkbox', id: 'imp-pdf-new', checked: b.createNew, onchange: e => { b.createNew = e.target.checked; renderOut(); } });
+      const label = b.filter ? { passed: 'Passou', failed: 'Falhou', flaky: 'Passou (flaky)', skipped: 'N/A (ignorado)' }[b.filter] : '';
+      return h('div', { class: 'imp-block' }, h('b', {}, b.name),
+        h('span', { class: 'muted' }, `${b.rows.length} testes no PDF${sm ? ` (relatório: ${sm.all} no total, ${sm.passed} passaram, ${sm.failed} falharam, ${sm.skipped} ignorados)` : ''}. ${nl} vinculados a cenários cadastrados${b.nApprox ? ` (${b.nApprox} por nome parecido)` : ''}, ${nn} sem cenário correspondente.`),
+        b.filter ? h('div', { class: 'bar-row' }, h('span', {}, 'Resultado:'), h('b', {}, label), h('span', { class: 'muted' }, `(pelo filtro "${b.filter}" do relatório)`))
+          : h('div', { class: 'bar-row' }, h('span', {}, 'Resultado dos testes:'), resSel),
+        !b.filter && !b.hasStatus ? h('span', { class: 'muted', style: 'font-size:12px' }, 'Este PDF não diz o resultado de cada teste (foi impresso sem filtro). Imprima o relatório filtrando por Passed e por Failed e importe um de cada vez, ou escolha o resultado aqui.') : null,
+        nn ? h('div', { class: 'bar-row' }, h('label', { class: 'bar-row', style: 'gap:6px' }, cb, `Cadastrar os ${nn} sem cenário como novos, no sistema`), newSys) : null);
     };
     const renderOut = () => {
       const p = plan();
@@ -749,6 +878,7 @@
       cySel.disabled = !anyStatus;
       out.replaceChildren(...blocks.map(b => {
         if (b.error) return h('div', { class: 'imp-block bad' }, h('b', {}, b.name), b.error);
+        if (b.pdf) return pdfBlockView(b);
         const mine = p.items.filter(x => x.b === b);
         const sel = h('select', { 'aria-label': 'Sistema da aba ' + b.name, style: 'max-width:240px', onchange: e => { b.sysSel = e.target.value === 'col' ? 'col' : +e.target.value; renderOut(); } },
           b.hasSys ? opt('col', 'Pela coluna Sistema') : null, ...S.systems.map((s, i) => opt(i, s.name)));
@@ -757,24 +887,33 @@
           h('div', { class: 'bar-row' }, h('span', {}, 'Sistema:'), sel),
           h('span', { class: 'muted' }, `${mine.length} cenários (${mine.filter(x => !x.existingId).length} novos, ${mine.filter(x => x.existingId).length} atualizados)${b.hasStatus ? `, ${mine.filter(x => x.r.status !== 'pending' || x.r.note).length} com resultado` : ''}.`));
       }));
+      if (ignored.length) out.append(h('div', { class: 'muted', style: 'font-size:12px' }, `${ignored.length} ${ignored.length === 1 ? 'aba sem a coluna Cenário foi ignorada' : 'abas sem a coluna Cenário foram ignoradas'} (resumos e gráficos).`));
+      if (p.dups) out.append(h('div', { class: 'muted', style: 'font-size:12px' }, `${p.dups} cenários repetidos foram unificados.`));
       if (p.skipped) out.append(h('div', { class: 'imp-block bad' }, `${p.skipped} linhas ignoradas: o valor da coluna Sistema não corresponde a nenhum dos 3 sistemas.`));
       const go = $('#imp-go'); if (go) go.disabled = !p.items.length;
     };
     cySel.addEventListener('change', () => { cySel.dataset.touched = '1'; });
-    ta.addEventListener('input', () => { blocks = ta.value.trim() ? [makeBlock('Colagem', parseDelimited(ta.value, detectDelim(ta.value)))] : []; renderOut(); });
+    ta.addEventListener('input', () => { ignored = []; blocks = ta.value.trim() ? [makeBlock('Colagem', parseDelimited(ta.value, detectDelim(ta.value)))] : []; renderOut(); });
     file.addEventListener('change', async () => {
       const f = file.files && file.files[0]; if (!f) return;
       try {
-        if (/\.(xlsx|xls)$/i.test(f.name)) {
+        if (/\.pdf$/i.test(f.name)) {
+          if (!window.PdfImp) { toast('Leitura de PDF indisponível.', 'err'); return; }
+          const text = await window.PdfImp.extractTextBrowser(await f.arrayBuffer());
+          blocks = [makePdfBlock(f.name, text)]; ignored = [];
+        } else if (/\.(xlsx|xls)$/i.test(f.name)) {
           if (!window.XLSX) { toast('Biblioteca de Excel indisponível. Cole as células ou use .csv.', 'err'); return; }
           const wb = window.XLSX.read(await f.arrayBuffer(), { type: 'array' });
-          blocks = wb.SheetNames.map(n => makeBlock(n, window.XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false, defval: '' }))).filter(b => b.rows.length || b.error);
+          const all = wb.SheetNames.map(n => makeBlock(n, window.XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false, defval: '' }))).filter(b => b.rows.length || b.error);
+          const good = all.filter(b => b.rows.length);
+          blocks = good.length ? good : all;
+          ignored = good.length ? all.filter(b => b.error).map(b => b.name) : [];
         } else {
-          const text = await f.text();
-          blocks = [makeBlock(f.name, parseDelimited(text, detectDelim(text)))];
+          const text = await readText(f);
+          blocks = [makeBlock(f.name, parseDelimited(text, detectDelim(text)))]; ignored = [];
         }
         ta.value = ''; renderOut();
-      } catch (e) { console.error(e); toast('Não consegui ler o arquivo.', 'err'); }
+      } catch (e) { console.error(e); toast('Não consegui ler o arquivo' + (e && e.message ? ': ' + String(e.message).slice(0, 120) : '.'), 'err'); }
     });
 
     const body = h('div', { style: 'display:flex;flex-direction:column;gap:10px' }, info, field('Escolher arquivo', file), field('Ou colar do Excel', ta), out,
